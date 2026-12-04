@@ -51,4 +51,4 @@ public class ToggleWishlistServlet extends HttpServlet {
 
         response.sendRedirect("HostelDetailsServlet?id=" + hostelId);
     }
-}s
+}

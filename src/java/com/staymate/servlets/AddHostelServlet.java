@@ -20,6 +20,7 @@ import javax.servlet.http.Part;
 @MultipartConfig(maxFileSize = 5 * 1024 * 1024) // 5MB per file limit
 public class AddHostelServlet extends HttpServlet {
 
+    @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
 
@@ -30,7 +31,7 @@ public class AddHostelServlet extends HttpServlet {
             response.sendRedirect("login.jsp");
             return;
         }
-        int ownerId = (int) ownerIdObj;
+        int ownerId = Integer.parseInt(ownerIdObj.toString());
 
         String name = request.getParameter("name");
         String city = request.getParameter("city");
@@ -40,10 +41,13 @@ public class AddHostelServlet extends HttpServlet {
         String totalSeats = request.getParameter("totalSeats");
         String description = request.getParameter("description");
 
-        String insertHostelSql = "INSERT INTO hostels (owner_id, name, city, address, rent, room_type, description, total_seats, available_seats, status) " +
-                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Available')";
+        String insertHostelSql = "INSERT INTO hostels (owner_id, name, city, address, rent, room_type, description, total_seats, available_seats, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Available')";
 
-        try (Connection conn = DBConnection.getConnection()) {
+        Connection conn = null;
+        try {
+            conn = DBConnection.getConnection();
+            conn.setAutoCommit(false); // all-or-nothing save
 
             PreparedStatement stmt = conn.prepareStatement(insertHostelSql, PreparedStatement.RETURN_GENERATED_KEYS);
             stmt.setInt(1, ownerId);
@@ -55,81 +59,93 @@ public class AddHostelServlet extends HttpServlet {
             stmt.setString(7, description);
             stmt.setInt(8, Integer.parseInt(totalSeats));
             stmt.setInt(9, Integer.parseInt(totalSeats));
+            stmt.executeUpdate();
 
-            int rows = stmt.executeUpdate();
+            ResultSet keys = stmt.getGeneratedKeys();
+            if (!keys.next()) {
+                throw new SQLException("Could not get the new hostel id");
+            }
+            int hostelId = keys.getInt(1);
 
-            if (rows > 0) {
-                ResultSet keys = stmt.getGeneratedKeys();
-                int hostelId = 0;
-                if (keys.next()) {
-                    hostelId = keys.getInt(1);
+            // Ask for a folder that already exists, then add the new hostel folder to it
+            String basePath = getServletContext().getRealPath("/images/hostels");
+            if (basePath == null) {
+                basePath = getServletContext().getRealPath("/");
+                if (basePath != null) {
+                    basePath = basePath + File.separator + "images" + File.separator + "hostels";
                 }
-
-                // Create a folder for this hostel's images
-                String uploadPath = getServletContext().getRealPath("/images/hostels/hostel" + hostelId);
-                File uploadDir = new File(uploadPath);
-                if (!uploadDir.exists()) {
-                    uploadDir.mkdirs();
-                }
-
-                // Map each form field to its category
-                String[][] photoFields = {
-                    {"outsidePhoto", "outside"},
-                    {"insidePhoto", "inside"},
-                    {"messPhoto", "mess"},
-                    {"messMenuPhoto", "mess_menu"},
-                    {"libraryPhoto", "library"},
-                    {"timespendPhoto", "timespend"},
-                    {"washroomPhoto", "washroom"}
-                };
-
-                String insertImageSql = "INSERT INTO hostel_images (hostel_id, image_path, category) VALUES (?, ?, ?)";
-                PreparedStatement imgStmt = conn.prepareStatement(insertImageSql);
-
-                for (String[] field : photoFields) {
-                    Part part = request.getPart(field[0]);
-                    if (part != null && part.getSize() > 0) {
-                        String fileName = field[1] + getFileExtension(part.getSubmittedFileName());
-                        File targetFile = new File(uploadPath, fileName);
-
-                        try (java.io.InputStream input = part.getInputStream();
-                            java.io.FileOutputStream output = new java.io.FileOutputStream(targetFile)) {
-                            byte[] buffer = new byte[4096];
-                            int bytesRead;
-                            while ((bytesRead = input.read(buffer)) != -1) {
-                                output.write(bytesRead == buffer.length ? buffer : java.util.Arrays.copyOf(buffer, bytesRead));
-                            }
-                        }   
-
-                        String dbPath = "images/hostels/hostel" + hostelId + "/" + fileName;
-
-                        imgStmt.setInt(1, hostelId);
-                        imgStmt.setString(2, dbPath);
-                        imgStmt.setString(3, field[1]);
-                        imgStmt.executeUpdate();
-    }
-}
-
-                response.sendRedirect("ownerDashboard.jsp?added=true");
-
-            } else {
-                request.setAttribute("error", "Failed to add hostel. Please try again.");
-                request.getRequestDispatcher("addHostel.jsp").forward(request, response);
+            }
+            if (basePath == null) {
+                throw new IOException("Server could not find the web folder (getRealPath returned null)");
             }
 
-        } catch (SQLException | NumberFormatException e) {
+            File uploadDir = new File(basePath, "hostel" + hostelId);
+            if (!uploadDir.exists()) {
+                uploadDir.mkdirs();
+            }
+
+            String[][] photoFields = {
+                {"outsidePhoto", "outside"},
+                {"insidePhoto", "inside"},
+                {"messPhoto", "mess"},
+                {"messMenuPhoto", "mess_menu"},
+                {"libraryPhoto", "library"},
+                {"timespendPhoto", "timespend"},
+                {"washroomPhoto", "washroom"}
+            };
+
+            PreparedStatement imgStmt = conn.prepareStatement(
+                    "INSERT INTO hostel_images (hostel_id, image_path, category) VALUES (?, ?, ?)");
+
+            for (String[] field : photoFields) {
+                Part part = request.getPart(field[0]);
+                if (part != null && part.getSize() > 0) {
+                    String fileName = field[1] + getFileExtension(part.getSubmittedFileName());
+                    File targetFile = new File(uploadDir, fileName);
+
+                    try (java.io.InputStream input = part.getInputStream();
+                         java.io.FileOutputStream output = new java.io.FileOutputStream(targetFile)) {
+                        byte[] buffer = new byte[4096];
+                        int bytesRead;
+                        while ((bytesRead = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, bytesRead);
+                        }
+                    }
+
+                    imgStmt.setInt(1, hostelId);
+                    imgStmt.setString(2, "images/hostels/hostel" + hostelId + "/" + fileName);
+                    imgStmt.setString(3, field[1]);
+                    imgStmt.executeUpdate();
+                }
+            }
+
+            conn.commit(); // only now is the hostel really saved
+            response.sendRedirect("ownerDashboard.jsp?added=true");
+
+        } catch (Exception e) {
             e.printStackTrace();
-            request.setAttribute("error", "Error: " + e.getMessage());
             try {
-                request.getRequestDispatcher("addHostel.jsp").forward(request, response);
-            } catch (ServletException ex) {
-                ex.printStackTrace();
+                if (conn != null) {
+                    conn.rollback();
+                }
+            } catch (SQLException ignore) {
+            }
+            request.setAttribute("error", "Error: " + e);
+            request.getRequestDispatcher("addHostel.jsp").forward(request, response);
+        } finally {
+            try {
+                if (conn != null) {
+                    conn.close();
+                }
+            } catch (SQLException ignore) {
             }
         }
     }
 
     private String getFileExtension(String fileName) {
-        if (fileName == null || !fileName.contains(".")) return ".jpg";
+        if (fileName == null || !fileName.contains(".")) {
+            return ".jpg";
+        }
         return fileName.substring(fileName.lastIndexOf("."));
     }
 }
