@@ -18,7 +18,7 @@ Java Servlets, JSP, MySQL (XAMPP), HTML/CSS, NetBeans, GlassFish
 
 ## How to Run
 1. Install XAMPP and NetBeans with GlassFish
-2. Import `database/schema.sql` in phpMyAdmin
+2. Import `schema.sql` in phpMyAdmin
 3. Open the project in NetBeans and set your MySQL details in `DBConnection.java`
 4. Run the project
 
